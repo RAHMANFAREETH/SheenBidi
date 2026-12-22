@@ -31,7 +31,18 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Configure CMake
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >
+          cmake -S . -B build -A x64
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_SHARED_LIBS=ON
+          -DSB_CONFIG_UNITY=ON
+          -DBUILD_TESTING=OFF
+
+      - name: Configure Linux
+        if: runner.os == 'Linux'
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
@@ -44,6 +55,51 @@ jobs:
 
       - name: Install library
         run: cmake --install build --config Release --prefix stage
+
+      - name: Verify Windows DLL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem stage -Recurse -File |
+            Select-Object FullName, Length
+
+          $dll = Get-ChildItem stage -Filter "*.dll" -Recurse |
+            Select-Object -First 1
+
+          if (-not $dll) {
+            throw "Windows DLL was not produced."
+          }
+
+          $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+
+          if ($bytes.Length -lt 2 -or
+              $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "Invalid Windows DLL signature."
+          }
+
+          Write-Host "Verified Windows DLL: $($dll.FullName)"
+
+      - name: Verify Linux shared library
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          find stage -type f -print
+
+          LIBRARY=$(find stage -type f -name "libSheenBidi.so*" | head -n 1)
+
+          if [ -z "$LIBRARY" ]; then
+            echo "Linux shared library was not produced."
+            exit 1
+          fi
+
+          MAGIC=$(od -An -tx1 -N4 "$LIBRARY" | tr -d ' \n')
+
+          if [ "$MAGIC" != "7f454c46" ]; then
+            echo "Invalid Linux ELF signature."
+            exit 1
+          fi
+
+          echo "Verified Linux library: $LIBRARY"
 
       - name: Include licence notices
         shell: bash
